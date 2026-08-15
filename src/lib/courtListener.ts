@@ -1,10 +1,14 @@
 import type { PublicCaseHit } from './types'
+import { getSettings } from './settings'
 
 /**
  * CourtListener is a free public legal research API (Free Law Project).
  * We only surface real opinions with links — never fabricated citations.
+ *
+ * In the browser we call same-origin `/api/courtlistener/*` which Vite proxies
+ * to CourtListener (no CORS). Outside the browser, call the public API directly.
  */
-const SEARCH_URL = 'https://www.courtlistener.com/api/rest/v4/search/'
+const BROWSER_PREFIX = '/api/courtlistener'
 
 interface CourtListenerSearchResponse {
   count?: number
@@ -17,7 +21,16 @@ interface CourtListenerSearchResponse {
     dateFiled?: string
     absolute_url?: string
     snippet?: string
+    cluster_id?: number
+    opinions?: Array<{ id?: number; snippet?: string; type?: string }>
   }>
+}
+
+function authHeaders(): HeadersInit {
+  const token = getSettings().courtListenerToken?.trim()
+  const headers: Record<string, string> = { Accept: 'application/json' }
+  if (token) headers.Authorization = `Token ${token}`
+  return headers
 }
 
 export async function searchPublicCases(
@@ -27,14 +40,20 @@ export async function searchPublicCases(
   const q = query.trim()
   if (!q) return []
 
-  const url = new URL(SEARCH_URL)
-  url.searchParams.set('q', q)
-  url.searchParams.set('type', 'o') // opinions
-  url.searchParams.set('order_by', 'score desc')
-  url.searchParams.set('page_size', '8')
+  const search = new URLSearchParams({
+    q,
+    type: 'o',
+    order_by: 'score desc',
+    page_size: '8',
+  })
 
-  const res = await fetch(url.toString(), {
-    headers: { Accept: 'application/json' },
+  const fetchUrl =
+    typeof window !== 'undefined'
+      ? `${BROWSER_PREFIX}/api/rest/v4/search/?${search}`
+      : `https://www.courtlistener.com/api/rest/v4/search/?${search}`
+
+  const res = await fetch(fetchUrl, {
+    headers: authHeaders(),
     signal,
   })
 
@@ -46,16 +65,24 @@ export async function searchPublicCases(
   const results = data.results ?? []
 
   return results
-    .filter((r) => r.id && (r.caseName || r.caseNameFull) && r.absolute_url)
-    .map((r) => ({
-      id: r.id as number,
-      caseName: (r.caseNameFull || r.caseName || 'Untitled').trim(),
-      citation: (r.citation ?? []).filter(Boolean).join('; ') || 'Citation not listed',
-      court: r.court || 'Court not listed',
-      dateFiled: r.dateFiled || '',
-      absoluteUrl: `https://www.courtlistener.com${r.absolute_url}`,
-      snippet: stripHtml(r.snippet || ''),
-    }))
+    .filter((r) => (r.caseName || r.caseNameFull) && r.absolute_url)
+    .map((r) => {
+      const opinionId = r.opinions?.[0]?.id ?? r.id ?? r.cluster_id ?? 0
+      const opinionSnippets = (r.opinions ?? [])
+        .map((o) => stripHtml(o.snippet || ''))
+        .filter(Boolean)
+      const snippet = stripHtml(r.snippet || '') || opinionSnippets[0] || ''
+      return {
+        id: opinionId,
+        caseName: (r.caseNameFull || r.caseName || 'Untitled').trim(),
+        citation: (r.citation ?? []).filter(Boolean).join('; ') || 'Citation not listed',
+        court: r.court || 'Court not listed',
+        dateFiled: r.dateFiled || '',
+        absoluteUrl: `https://www.courtlistener.com${r.absolute_url}`,
+        snippet,
+        opinionSnippets,
+      }
+    })
 }
 
 function stripHtml(html: string): string {
@@ -69,31 +96,57 @@ function stripHtml(html: string): string {
     .trim()
 }
 
+/**
+ * Prefer full opinion text when a CourtListener API token is configured.
+ * Otherwise return concatenated real search snippets (still authentic CourtListener text).
+ */
 export async function fetchOpinionText(
-  absoluteUrl: string,
+  hit: PublicCaseHit,
   signal?: AbortSignal,
-): Promise<string> {
-  // CourtListener HTML pages are public; we fetch the opinion page and extract
-  // readable text for local grounding. Prefer the REST opinion endpoint when
-  // we can parse an ID from the URL.
-  const opinionMatch = absoluteUrl.match(/\/opinion\/(\d+)\//)
-  if (opinionMatch) {
-    const api = `https://www.courtlistener.com/api/rest/v4/opinions/${opinionMatch[1]}/`
-    const res = await fetch(api, { headers: { Accept: 'application/json' }, signal })
+): Promise<{ text: string; mode: 'full' | 'snippets' }> {
+  const token = getSettings().courtListenerToken?.trim()
+  if (token && hit.id) {
+    const path = `/api/rest/v4/opinions/${hit.id}/`
+    const fetchUrl =
+      typeof window !== 'undefined'
+        ? `${BROWSER_PREFIX}${path}`
+        : `https://www.courtlistener.com${path}`
+    const res = await fetch(fetchUrl, { headers: authHeaders(), signal })
     if (res.ok) {
       const data = (await res.json()) as {
         plain_text?: string
         html_with_citations?: string
         html?: string
       }
-      if (data.plain_text?.trim()) return data.plain_text.trim()
+      if (data.plain_text?.trim()) {
+        return { text: data.plain_text.trim(), mode: 'full' }
+      }
       const html = data.html_with_citations || data.html
-      if (html) return stripHtml(html)
+      if (html) return { text: stripHtml(html), mode: 'full' }
     }
   }
 
-  const res = await fetch(absoluteUrl, { signal })
-  if (!res.ok) throw new Error(`Could not fetch opinion (${res.status})`)
-  const html = await res.text()
-  return stripHtml(html).slice(0, 120_000)
+  const fromSnippets = hit.opinionSnippets.join('\n\n')
+  if (fromSnippets.trim()) {
+    return {
+      text:
+        `${hit.caseName}\n${hit.citation}\n${hit.court}\n${hit.dateFiled}\n\n` +
+        `Source: ${hit.absoluteUrl}\n` +
+        `(Imported from CourtListener search snippets — add a free API token in Settings for full opinion text.)\n\n` +
+        fromSnippets,
+      mode: 'snippets',
+    }
+  }
+
+  if (hit.snippet.trim()) {
+    return {
+      text:
+        `${hit.caseName}\n${hit.citation}\n\nSource: ${hit.absoluteUrl}\n\n${hit.snippet}`,
+      mode: 'snippets',
+    }
+  }
+
+  throw new Error(
+    'No opinion text available. Open the CourtListener link and paste the opinion into Bart, or add a free CourtListener API token in Settings.',
+  )
 }

@@ -14,11 +14,13 @@ export function CaseLookup({
   const [busy, setBusy] = useState(false)
   const [importing, setImporting] = useState<number | null>(null)
   const [error, setError] = useState('')
+  const [note, setNote] = useState('')
 
   async function search(e: FormEvent) {
     e.preventDefault()
     setBusy(true)
     setError('')
+    setNote('')
     try {
       const results = await searchPublicCases(query)
       setHits(results)
@@ -34,8 +36,9 @@ export function CaseLookup({
   async function importHit(hit: PublicCaseHit) {
     setImporting(hit.id)
     setError('')
+    setNote('')
     try {
-      const text = await fetchOpinionText(hit.absoluteUrl)
+      const { text, mode } = await fetchOpinionText(hit)
       if (!text.trim()) {
         setError('Opinion text was empty. Open the CourtListener link and paste manually.')
         return
@@ -49,6 +52,11 @@ export function CaseLookup({
         url: hit.absoluteUrl,
       }
       onImport(upsertReading(reading))
+      setNote(
+        mode === 'full'
+          ? 'Imported full opinion text from CourtListener.'
+          : 'Imported real CourtListener search snippets. Add a free API token in Settings for full opinions.',
+      )
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Import failed')
     } finally {
@@ -59,7 +67,7 @@ export function CaseLookup({
   return (
     <Panel eyebrow="Real cases" title="Public case lookup">
       <p className="lede">
-        Search Free Law Project’s CourtListener for real opinions. Import the actual text into
+        Search Free Law Project’s CourtListener for real opinions. Import authentic text into
         your reading library — never a fabricated summary.
       </p>
       <form className="row" onSubmit={(e) => void search(e)}>
@@ -74,12 +82,13 @@ export function CaseLookup({
         </button>
       </form>
       {error ? <p className="error">{error}</p> : null}
+      {note ? <p className="meta">{note}</p> : null}
       <div className="hit-list">
         {!hits.length ? (
           <EmptyState>Results appear here with links to the real opinion.</EmptyState>
         ) : (
           hits.map((hit) => (
-            <article key={hit.id} className="hit-card">
+            <article key={`${hit.id}-${hit.absoluteUrl}`} className="hit-card">
               <div>
                 <h3>{hit.caseName}</h3>
                 <p className="meta">

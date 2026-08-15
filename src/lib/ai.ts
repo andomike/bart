@@ -2,6 +2,9 @@ import type { AskResult, CaseBrief, ColdCallItem, Reading, Settings } from './ty
 import { askGrounded, buildColdCallSheet } from './coldCall'
 import { buildExtractiveBrief } from './briefing'
 import { findCitations, integrityRefusal } from './grounding'
+import { getSettings } from './settings'
+
+export { getSettings, saveSettings } from './settings'
 
 const SYSTEM_PROMPT = `You are Bart, a law-school cold-call prep assistant.
 
@@ -15,24 +18,9 @@ HARD RULES — never violate:
 7. Format briefs as Facts / Issue / Holding / Reasoning when asked.
 8. For cold-call answers, be concise and classroom-ready, still cited.`
 
-export function getSettings(): Settings {
-  try {
-    const raw = localStorage.getItem('bart.settings')
-    if (!raw) return { openaiApiKey: '', openaiModel: 'gpt-4o-mini' }
-    return { openaiModel: 'gpt-4o-mini', ...JSON.parse(raw) }
-  } catch {
-    return { openaiApiKey: '', openaiModel: 'gpt-4o-mini' }
-  }
-}
-
-export function saveSettings(settings: Settings): void {
-  localStorage.setItem('bart.settings', JSON.stringify(settings))
-}
-
 function excerptsBlock(readings: Reading[], query: string): string {
   const citations = findCitations(readings, query, 6, 0.05)
   if (!citations.length) {
-    // Fall back to head of each reading so the model still sees real text
     return readings
       .map((r) => `SOURCE: ${r.title}\n${r.text.slice(0, 3000)}`)
       .join('\n\n---\n\n')
@@ -94,7 +82,6 @@ export async function briefWithOptionalAi(
     )
     if (!content) return { brief: extractive, mode: 'extractive' }
 
-    // Keep extractive citations as the audit trail; AI text is constrained to excerpts.
     return {
       brief: {
         caseName: extractive.caseName,

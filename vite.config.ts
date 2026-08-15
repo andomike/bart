@@ -6,6 +6,15 @@ export default defineConfig({
   server: {
     host: '0.0.0.0',
     port: 5173,
+    proxy: {
+      // Browser cannot call CourtListener directly (no CORS). Proxy in dev.
+      '/api/courtlistener': {
+        target: 'https://www.courtlistener.com',
+        changeOrigin: true,
+        rewrite: (path) => path.replace(/^\/api\/courtlistener/, ''),
+        secure: true,
+      },
+    },
   },
   test: {
     environment: 'jsdom',

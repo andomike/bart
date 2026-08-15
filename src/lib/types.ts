@@ -56,9 +56,12 @@ export interface PublicCaseHit {
   dateFiled: string
   absoluteUrl: string
   snippet: string
+  /** Real opinion snippets returned by CourtListener search (no auth required). */
+  opinionSnippets: string[]
 }
 
 export interface Settings {
   openaiApiKey: string
   openaiModel: string
+  courtListenerToken: string
 }
