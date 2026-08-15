@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Bart capture</title>
+    <style>
+      body {
+        font-family: system-ui, sans-serif;
+        margin: 12px;
+        width: 280px;
+        color: #0a1628;
+      }
+      button {
+        width: 100%;
+        margin-top: 8px;
+        padding: 8px;
+        border: 1px solid #0a1628;
+        background: #0a1628;
+        color: #f4f7f9;
+        cursor: pointer;
+      }
+      button.secondary {
+        background: transparent;
+        color: #0a1628;
+      }
+      p {
+        font-size: 12px;
+        line-height: 1.4;
+        margin: 0 0 8px;
+      }
+      #status {
+        margin-top: 8px;
+        font-size: 12px;
+      }
+    </style>
+  </head>
+  <body>
+    <p>
+      Captures the selected text, or the visible page text, from a casebook tab you already
+      opened while logged in. Does not bypass paywalls.
+    </p>
+    <button id="captureSelection">Capture selection</button>
+    <button id="capturePage" class="secondary">Capture visible page text</button>
+    <div id="status"></div>
+    <script src="popup.js"></script>
+  </body>
+</html>
